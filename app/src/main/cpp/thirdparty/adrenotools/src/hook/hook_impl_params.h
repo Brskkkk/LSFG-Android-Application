@@ -17,6 +17,7 @@ struct HookImplParams {
     std::string customDriverDir;
     std::string customDriverName;
     std::string fileRedirectDir;
+    std::string hookLogPath; //!< LSFG-Android: file the hook mirrors its log to ("" = disabled)
     adrenotools_gpu_mapping *nextGpuMapping;
 
     HookImplParams(int featureFlags, const char *tmpLibDir, const char *hookLibDir, const char *customDriverDir,
@@ -27,5 +28,6 @@ struct HookImplParams {
           customDriverDir(customDriverDir ? customDriverDir : ""),
           customDriverName(customDriverName ? customDriverName : ""),
           fileRedirectDir(fileRedirectDir ? fileRedirectDir : ""),
+          hookLogPath(),
           nextGpuMapping(nextGpuMapping) {}
 };

@@ -16,6 +16,16 @@
 #include <adrenotools/driver.h>
 #include <unistd.h>
 
+namespace {
+// LSFG-Android addition: hook_impl log relay path (set via
+// adrenotools_set_hook_log_path before adrenotools_open_libvulkan).
+std::string g_hookLogPath;
+} // namespace
+
+extern "C" void adrenotools_set_hook_log_path(const char *path) {
+    g_hookLogPath = path ? path : "";
+}
+
 void *adrenotools_open_libvulkan(int dlopenFlags, int featureFlags, const char *tmpLibDir, const char *hookLibDir, const char *customDriverDir, const char *customDriverName, const char *fileRedirectDir, void **userMappingHandle) {
     // Bail out if linkernsbypass failed to load, this probably means we're on api < 28
     if (!linkernsbypass_load_status())
@@ -84,7 +94,9 @@ void *adrenotools_open_libvulkan(int dlopenFlags, int featureFlags, const char *
         }
     }()};
 
-    initHookParam(new HookImplParams(featureFlags, tmpLibDir, hookLibDir, customDriverDir, customDriverName, fileRedirectDir, importMapping));
+    auto *hooksParams = new HookImplParams(featureFlags, tmpLibDir, hookLibDir, customDriverDir, customDriverName, fileRedirectDir, importMapping);
+    hooksParams->hookLogPath = g_hookLogPath; // LSFG-Android: hook log relay
+    initHookParam(hooksParams);
 
     // Load the libvulkan hook into the isolated namespace
     if (!linkernsbypass_namespace_dlopen("libmain_hook.so", RTLD_GLOBAL, hookNs))

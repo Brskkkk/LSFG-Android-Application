@@ -1753,6 +1753,10 @@ void blitOutputToWindow(const AhbImage &out, bool allowGpuPost = true) {
 void workerThread() {
     int64_t prevCaptureTimestampNs = 0;
     bool havePrevCaptureTimestamp = false;
+    // Mirror pacing state (v0.1.7): last post time for vsync/cap pacing in the
+    // bypass/mirror else-branch so cap 0Hz + queue=4 never presents unbounded.
+    State::Clock::time_point lastMirrorPost{};
+    bool haveLastMirrorPost = false;
 
     // EMA-smoothed capture interval. A single static clamp cannot serve both
     // slow sources (2 fps gif → want ~500 ms paced) and fast sources (60 fps
@@ -2237,12 +2241,34 @@ void workerThread() {
                 prof = ProfileAccum{};
             }
         } else {
-            // Bypass mode (user toggled the switch) OR framegen unavailable
-            // (createContext failed): blit the raw capture straight through so
-            // the overlay still shows live frames at capture rate. The total-FPS
-            // counter stays equal to the real-FPS counter because we don't
-            // increment generatedFrames here.
+            // Bypass / mirror mode (user toggled the switch OR framegen
+            // unavailable, e.g. stock 1.1): blit the raw capture straight
+            // through so the overlay still shows live frames. v0.1.7 pacing:
+            // cap 0Hz (unlimited) + queue=4 previously meant present as fast
+            // as possible, which Jr saw as rapid cloning/duplication of the
+            // same frame. Now pace to vsync (or cap period if capHz>0),
+            // with a 60Hz floor (16.666ms) when vsync is unknown, and
+            // present each captured frame exactly once (no re-present loop).
+            {
+                const auto now0 = State::Clock::now();
+                int64_t periodNs = g.vsyncPeriodNs.load(std::memory_order_relaxed);
+                if (periodNs <= 0) periodNs = 16666666; // 60Hz floor if vsync unknown
+                const int capHz = g.targetFpsCapHz.load(std::memory_order_relaxed);
+                if (capHz > 0) {
+                    const int64_t capPeriodNs = 1000000000LL / capHz;
+                    if (capPeriodNs > periodNs) periodNs = capPeriodNs;
+                }
+                if (haveLastMirrorPost) {
+                    auto deadline = lastMirrorPost + std::chrono::nanoseconds(periodNs);
+                    if (now0 < deadline) {
+                        deadline = sleepUntilVsyncAligned(deadline, lastMirrorPost,
+                                                           std::chrono::nanoseconds(periodNs));
+                    }
+                }
+            }
             blitOutputToWindow(g.inSlot[newSlot]);
+            lastMirrorPost = State::Clock::now();
+            haveLastMirrorPost = true;
         }
 
 
@@ -2259,7 +2285,7 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     // framegen's generationCount is how many *extra* frames to interpolate per input
     // pair. So generationCount = multiplier - 1, and we allocate that many output AHBs.
     // (Mirrors lsfg-vk-android/src/context.cpp:80-81,101.)
-    const int totalMult = cfg.multiplier > 1 ? cfg.multiplier : 2;
+    int totalMult = cfg.multiplier > 1 ? cfg.multiplier : 2;
     g.multiplier = totalMult - 1;  // generationCount = N extra frames per pair
     g.performanceMode = cfg.performance;
     g.framegenFp16 = cfg.framegenFp16;
@@ -2361,6 +2387,20 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
         LOGE("create_session failed rc=%d", rc);
         destroy_session(g.vk);
         return kRenderLoopSessionFailed;
+    }
+
+    // v0.1.7 mirror fix: when framegen is not capable (stock 1.1, no
+    // timeline/sync2) force true 1:1 pass-through: totalMult=1,
+    // g.multiplier=0 so NO output AHBs / cloning logic are allocated and
+    // LSFG presentContext is never called. Presentation is paced in the
+    // worker mirror branch (vsync or sane cap, never 0Hz/unbounded) and
+    // each captured frame is presented exactly once.
+    if (!g.vk.framegenCapable) {
+        totalMult = 1;
+        g.multiplier = 0;
+        LOGW("Mirror mode (v0.1.7): effective multiplier=1x (gen=0 extra), pacing=vsync/cap (cap=%dHz queue=%d, never unbounded), LSFG presentContext NOT called — each captured frame presented once",
+             g.targetFpsCapHz.load(std::memory_order_relaxed),
+             g.queueDepth.load(std::memory_order_relaxed));
     }
 
     const uint32_t renderW = gpuWantsPreLsfg()

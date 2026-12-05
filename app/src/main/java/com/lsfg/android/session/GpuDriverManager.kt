@@ -117,6 +117,30 @@ object GpuDriverManager {
         LsfgLog.i(TAG, "Custom driver cleared — stock driver will be used on next start")
     }
 
+    /** Latest hook_impl log section (filesDir/hook_impl.log), for in-app diagnosis. Empty if the hook never ran. */
+    fun hookLogText(ctx: Context): String {
+        val f = File(ctx.filesDir, "hook_impl.log")
+        if (!f.exists() || f.length() == 0L) return ""
+        val text = runCatching { f.readText() }.getOrDefault("")
+        val lastAttempt = text.lastIndexOf("=== attempt")
+        val latest = if (lastAttempt >= 0) text.substring(lastAttempt) else text
+        return (if (latest.length > 2000) latest.takeLast(2000) else latest).trim()
+    }
+
+    /** Classifies the hook outcome from hook_impl.log: (a) stock pre-loaded / no namespace, (b) driver dlopen failed, (c) driver loaded but GPU still reports Qualcomm. */
+    fun hookCase(ctx: Context): String {
+        val log = hookLogText(ctx)
+        if (log.isBlank()) return "No hook log yet — the app restarts itself after a driver pick; the hook log appears after the fresh start."
+        val t = log.lowercase()
+        return when {
+            "failed to load custom driver" in t -> "Case (b): the hook tried to dlopen the driver .so and the load failed — this driver build is incompatible with this phone, or corrupt. The exact dlerror is in the hook_impl.log excerpt below."
+            "namespace not supplied" in t -> "Case (a): the Vulkan loader did not supply a linker namespace, so the hook fell back to stock. Restarting the app should let the hook install before any Vulkan init."
+            "loading custom driver" in t -> "Case (c): the hook loaded the driver .so, yet the GPU still reports the Qualcomm stock driver (see lsfg.log VERIFY line) — the driver loaded but did not take over the loader."
+            "hook_android_dlopen_ext" in t -> "The hook ran but fell back to stock — see the hook_impl.log excerpt below and the lsfg.log VERIFY line."
+            else -> "Hook log present but no Vulkan load seen — the loader never reached the hook (no vkCreateInstance yet in this process)."
+        }
+    }
+
     /** Call at app start + before initContext. Returns native status string. */
     fun ensureLoaded(ctx: Context): String {
         val prefs = LsfgPreferences(ctx)
@@ -128,6 +152,15 @@ object GpuDriverManager {
             LsfgLog.e(TAG, msg); return "ERROR: $msg. Falling back to stock driver."
         }
         val hookDir = ctx.applicationInfo.nativeLibraryDir ?: ""
+        // Point the hook's log relay at filesDir/hook_impl.log and mark the
+        // attempt, so 'hook failed' reasons land where the app can show them
+        // (logcat is unreadable on-device).
+        runCatching {
+            val hookLog = File(ctx.filesDir, "hook_impl.log")
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            hookLog.appendText("\n=== attempt $stamp driver=${lib.name} ===\n")
+            NativeBridge.setHookLogPath(hookLog.absolutePath)
+        }
         val result = runCatching { NativeBridge.loadCustomDriver(hookDir, dir.absolutePath, lib.name) }
             .getOrDefault("ERROR: NativeBridge.loadCustomDriver threw")
         LsfgLog.i(TAG, "loadCustomDriver -> $result")

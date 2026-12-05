@@ -1,5 +1,6 @@
 package com.lsfg.android.ui
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,8 +50,10 @@ import com.lsfg.android.ui.components.LsfgTopBar
 import com.lsfg.android.ui.theme.LsfgPrimary
 import com.lsfg.android.ui.theme.LsfgStatusGood
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.system.exitProcess
 
 @Composable
 fun DriverScreen(nav: NavHostController) {
@@ -74,9 +77,20 @@ fun DriverScreen(nav: NavHostController) {
             result.onSuccess { lib ->
                 refreshConfigState(prefs)
                 // Do NOT call ensureLoaded() mid-process: if probe/session already ran, stock Vulkan is resident
-                // and AdrenoTools cannot substitute. Tell the user to restart; the next launch loads at startup.
-                message = "Installed $lib. Now FORCE-CLOSE the app completely and reopen — the custom driver loads at startup before any Vulkan init. (If you stay in this process, the stock driver stays active.)"
+                // and AdrenoTools cannot substitute. Restart the process so the
+                // fresh start loads the driver in Application.onCreate, before
+                // any Vulkan init.
+                message = "Installed $lib. Restarting now — on the fresh start the driver loads before any Vulkan init. After the restart, Re-check should show CUSTOM_VERIFIED / API 1.4.x / timeline YES."
                 isError = false
+                scope.launch {
+                    delay(1200)
+                    ctx.startActivity(
+                        (ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+                            ?: Intent().apply { setClassName(ctx, "com.lsfg.android.ui.MainActivity") })
+                            .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
+                    )
+                    exitProcess(0)
+                }
             }.onFailure { e ->
                 message = "Failed: ${e.message}\nStock driver will still be used."
                 isError = true
@@ -104,9 +118,18 @@ fun DriverScreen(nav: NavHostController) {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "For old Adreno phones (e.g. Adreno 630) pick a Turnip/Mesa driver zip built for your GPU + Android version. The zip is extracted to private storage and loaded with AdrenoTools before Vulkan starts. If it fails, LSFG falls back to the stock driver and shows the error above — check logcat tag lsfg-adreno-driver.",
+                text = "For old Adreno phones (e.g. Adreno 630) pick a Turnip/Mesa driver zip built for your GPU + Android version. The zip is extracted to private storage, the app restarts itself, and the driver loads at startup before Vulkan starts. If it still fails, the hook's own diagnosis (hook_impl.log) and the lsfg.log VERIFY line below say exactly why.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (state.customDriverLibName != null) {
+                Spacer(Modifier.height(12.dp))
+                Text(text = "Hook diagnosis: ${GpuDriverManager.hookCase(ctx)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val hookLog = GpuDriverManager.hookLogText(ctx)
+                if (hookLog.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(text = hookLog, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             if (busy) {
                 Spacer(Modifier.height(12.dp))
                 Text("Extracting driver…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -133,8 +156,17 @@ fun DriverScreen(nav: NavHostController) {
             text = "Remove custom driver (use stock)",
             onClick = {
                 GpuDriverManager.clear(ctx); refreshConfigState(prefs); refreshNative()
-                message = "Removed. Stock driver will be used — restart the app if you already loaded a custom driver in this process (a loaded driver cannot be unloaded)."
+                message = "Removed. Restarting so the stock driver is used (a loaded driver cannot be unloaded)."
                 isError = false
+                scope.launch {
+                    delay(800)
+                    ctx.startActivity(
+                        (ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+                            ?: Intent().apply { setClassName(ctx, "com.lsfg.android.ui.MainActivity") })
+                            .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
+                    )
+                    exitProcess(0)
+                }
             },
             leadingIcon = Icons.Filled.Refresh, modifier = Modifier.fillMaxWidth(),
         )
@@ -144,7 +176,7 @@ fun DriverScreen(nav: NavHostController) {
             leadingIcon = Icons.Filled.Refresh, modifier = Modifier.fillMaxWidth(),
         )
         Text(
-            text = "Tip for Adreno 630 (LM-G710, Android 10), in order: 1) your Mr Purple T30 zip (vulkan.purple.so) — FauxVkDB shows the Mr Purple line gives Vulkan 1.4 + timeline semaphore on 630, so retry it first after this fix; 2) a standard Turnip libvulkan_freedreno.so zip (Banners-Turnip, whitebelyash/AdrenoToolsDrivers, or faux123 v1.2.10 — note faux123 v1.2.10 needs Android 11+ (minSdk 30), so on Android 10 prefer T30 or Banners-Turnip); 3) WinNative WN-Turnip. The loader accepts vulkan.purple.so and libvulkan_freedreno.so. Success looks like: logcat lsfg-adreno-driver VERIFY PASSED + Using GPU with API 1.3+ and timeline YES — never just loadCustomDriver OK.",
+            text = "Tip for Adreno 630 (LM-G710, Android 10), in order: 1) your Mr Purple T30 zip (vulkan.purple.so) — FauxVkDB shows the Mr Purple line gives Vulkan 1.4 + timeline semaphore on 630, so try it first; 2) a standard Turnip libvulkan_freedreno.so zip (Banners-Turnip, whitebelyash/AdrenoToolsDrivers); 3) WinNative WN-Turnip. Do NOT use faux123 v1.2.10 on Android 10 (it needs Android 11+). Turnip-v27.0.0-20261205-r2.zip: if it still reports STOCK after the auto-restart, that build likely needs a newer Android — stick with T30. Picking a driver restarts the app automatically so the driver loads before any Vulkan init; success = CUSTOM_VERIFIED with API 1.4.x and timeline YES right after the restart.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

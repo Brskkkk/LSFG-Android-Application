@@ -299,6 +299,12 @@ Java_com_lsfg_android_session_NativeBridge_destroyContext(JNIEnv * /*env*/, jobj
     lsfg_android::shutdownRenderLoop();
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_lsfg_android_session_NativeBridge_setHookLogPath(
+        JNIEnv *env, jobject /*thiz*/, jstring path) {
+    lsfg_android::set_hook_log_path(jstring_to_std(env, path));
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_lsfg_android_session_NativeBridge_loadCustomDriver(
         JNIEnv *env, jobject /*thiz*/, jstring hookLibDir, jstring driverDir, jstring driverName) {
@@ -316,7 +322,13 @@ Java_com_lsfg_android_session_NativeBridge_getDriverStatus(JNIEnv *env, jobject 
         return env->NewStringUTF(("CUSTOM_VERIFIED: " + lsfg_android::active_custom_driver_name() + " | " + lsfg_android::custom_driver_verification()).c_str());
     }
     std::string e = lsfg_android::custom_driver_last_error();
-    if (!e.empty()) return env->NewStringUTF(("STOCK (custom failed: " + e + ")").c_str());
+    std::string note = lsfg_android::custom_driver_preload_note();
+    if (!e.empty()) {
+        std::string msg = "STOCK (custom failed: " + e + ")";
+        if (!note.empty()) msg += " | " + note;
+        return env->NewStringUTF(msg.c_str());
+    }
+    if (!note.empty()) return env->NewStringUTF(("STOCK | " + note).c_str());
     return env->NewStringUTF("STOCK");
 }
 

@@ -31,6 +31,12 @@ extern "C" {
 void *adrenotools_open_libvulkan(int dlopenMode, int featureFlags, const char *tmpLibDir, const char *hookLibDir, const char *customDriverDir, const char *customDriverName, const char *fileRedirectDir, void **userMappingHandle);
 
 /**
+ * @brief LSFG-Android addition: sets the file path the AdrenoTools hook mirrors its log to, so 'hook failed' reasons land in a file the app can show (logcat is unreadable on-device).
+ * @param path Absolute path of the log file, or nullptr/empty to disable. Must be set before adrenotools_open_libvulkan.
+ */
+void adrenotools_set_hook_log_path(const char *path);
+
+/**
  * @brief Imports the given CPU mapped memory range into the GSL allocator. This should then be followed by a call to vkAllocateMemory with a matching size which will return a VkDeviceMemory view over the input region
  * @param handle Mapping handle that was returned by adrenotools_open_libvulkan
  * @param hostPtr The host pointer to import

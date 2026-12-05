@@ -22,6 +22,15 @@
 
 namespace lsfg_android {
 
+// Set the file the AdrenoTools hook_impl mirrors its log to
+// (filesDir/hook_impl.log). Must be set before load_custom_vulkan_driver so
+// the hook records its 'hook failed' reasons (case a/b/c diagnosis) where
+// the app can show them.
+void set_hook_log_path(const std::string &path);
+// Non-empty when stock libvulkan was already mapped in this process before
+// the hook was installed (case a) — included in the driver status text.
+std::string custom_driver_preload_note();
+
 // Load a custom driver previously extracted to driverDir/driverName.
 // hookLibDir MUST be ApplicationInfo.nativeLibraryDir (contains
 // libmain_hook.so / libhook_impl.so) and useLegacyPackaging must be true.

@@ -3,6 +3,7 @@
 
 #include <android/log.h>
 #include <dlfcn.h>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -48,6 +49,29 @@ std::string g_verify;          // "GPU name | driverName | API x.y.z | timeline 
 bool g_verified = false;       // true only when verification proved Turnip/Mesa is active
 bool g_customFailed = false;   // a custom attempt failed in this process — never poison stock
 bool g_stockInitialized = false; // true once any Vulkan call ran with the STOCK driver in this process
+std::string g_preloadNote;        // case (a) note: stock libvulkan mapped before hook install
+
+// Case (a) detection: scan /proc/self/maps for an already-mapped stock
+// Vulkan library. If libvulkan.so (or a stock driver lib) is mapped before
+// adrenotools_open_libvulkan runs, the AdrenoTools hook can never
+// intercept the loader's driver dlopen (hook_impl.cpp TODO) and verify
+// will enumerate the Qualcomm driver.
+bool stock_vulkan_already_mapped() {
+    FILE *f = std::fopen("/proc/self/maps", "r");
+    if (f == nullptr) return false;
+    char line[512];
+    bool found = false;
+    while (std::fgets(line, sizeof(line), f) != nullptr) {
+        if (std::strstr(line, "libvulkan.so") != nullptr ||
+            std::strstr(line, "libvulkan_adreno") != nullptr ||
+            std::strstr(line, "libvulkan_freedreno") != nullptr) {
+            found = true;
+            break;
+        }
+    }
+    std::fclose(f);
+    return found;
+}
 
 void reset_volk_to_stock_locked() {
     // Caller holds g_mu. Never leave a broken custom handler registered.
@@ -355,9 +379,16 @@ bool load_custom_vulkan_driver(const std::string &hookLibDir,
         reset_volk_to_stock_locked();
         return false;
     }
+    // Case (a) check: stock libvulkan mapped BEFORE we install the hook?
+    // Record it so a later verify failure names the real cause instead of
+    // a bare "fell back to STOCK".
+    if (stock_vulkan_already_mapped()) {
+        g_preloadNote = "stock libvulkan was already mapped before hook install (case a — the hook cannot intercept a loader that is already resident; force-close and reopen)";
+        LOGW("%s", g_preloadNote.c_str());
+    }
     // NOTE: if a *different* driver was already loaded in this process we
     // cannot unload it. We still try loading the new one; AdrenoTools will
-    // create a new isolated namespace. In practice the UI asks for a restart.
+    // create a new isolated namespace. In practice the UI restarts the process.
     void *h = adrenotools_open_libvulkan(RTLD_NOW | RTLD_LOCAL,
                                          ADRENOTOOLS_DRIVER_CUSTOM,
                                          nullptr,               // tmpLibDir: unused on API>=29 (memfd)
@@ -439,12 +470,24 @@ VkResult ensure_volk_initialized() {
 #else
 // x86_64 (emulator): libadrenotools is arm64-only (its CMake FATAL_ERRORs
 // otherwise). Stub keeps the build working and stock Vulkan is used.
+void set_hook_log_path(const std::string &) {}
+std::string custom_driver_preload_note() { return ""; }
 bool load_custom_vulkan_driver(const std::string &, const std::string &,
                                const std::string &, std::string &errorOut) {
     g_error = "Custom Vulkan drivers are only supported on arm64-v8a (Adreno phones). This build is x86_64 — using stock driver.";
     errorOut = g_error; LOGW("%s", g_error.c_str()); return false;
 }
 VkResult ensure_volk_initialized() { return volkInitialize(); }
+#endif
+
+#if defined(__aarch64__)
+void set_hook_log_path(const std::string &path) {
+    adrenotools_set_hook_log_path(path.c_str());
+    std::lock_guard<std::mutex> l(g_mu);
+    LOGI("hook log relay -> %s", path.c_str());
+}
+
+std::string custom_driver_preload_note() { std::lock_guard<std::mutex> l(g_mu); return g_preloadNote; }
 #endif
 
 bool is_custom_driver_active() { std::lock_guard<std::mutex> l(g_mu); return g_handle != nullptr && g_verified; }

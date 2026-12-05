@@ -1,5 +1,6 @@
 #include <initializer_list>
 #include <string>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
@@ -13,9 +14,29 @@
 #include "hook_impl.h"
 
 #define TAG "hook_impl"
-#define LOGI(fmt, ...) __android_log_print(ANDROID_LOG_INFO, TAG, fmt, ##__VA_ARGS__)
 
 const HookImplParams *hook_params; //!< Bunch of info needed to load/patch the driver
+
+// LSFG-Android addition: logcat tag hook_impl is unreadable on-device
+// (no adb), so mirror every hook log line to a file (filesDir/hook_impl.log)
+// too. Best effort: opening the file per line is fine — the hook only fires
+// on Vulkan driver loads (once per process in practice).
+static void hooklog(const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "%s", buf);
+    if (hook_params != nullptr && !hook_params->hookLogPath.empty()) {
+        FILE *f = std::fopen(hook_params->hookLogPath.c_str(), "a");
+        if (f != nullptr) {
+            std::fprintf(f, "%s\n", buf);
+            std::fclose(f);
+        }
+    }
+}
+#define LOGI(fmt, ...) hooklog(fmt, ##__VA_ARGS__)
 int (*gsl_memory_alloc_pure_sym)(uint32_t, uint32_t, void *);
 int (*gsl_memory_alloc_pure_64_sym)(uint64_t, uint32_t, void *);
 int (*gsl_memory_free_pure_sym)(void *);

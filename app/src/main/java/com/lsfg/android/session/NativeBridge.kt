@@ -21,6 +21,8 @@ object NativeBridge {
 
     /** Loads the custom Vulkan driver via AdrenoTools. Returns "OK: <lib>" or "ERROR: ... Falling back...". Must run before Vulkan init for full effect; safe/idempotent to call again. */
     external fun loadCustomDriver(hookLibDir: String, driverDir: String, driverName: String): String
+    /** Sets the hook_impl log relay path (filesDir/hook_impl.log) so the vendored AdrenoTools hook mirrors its 'hook failed' reasons to a file the app can show. Call before loadCustomDriver. */
+    external fun setHookLogPath(path: String)
     external fun getDriverStatus(): String
     external fun isCustomDriverActive(): Boolean
 
