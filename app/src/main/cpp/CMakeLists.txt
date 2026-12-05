@@ -81,6 +81,24 @@ else()
     set(LSFG_HAS_ADRENOTOOLS 0)
 endif()
 
+# -------------------------------------------------------------------------------
+# c11_shim — C11 threads (<threads.h>) backfill for Android 10.
+# Modern Turnip drivers (libvulkan_freedreno.so / vulkan.purple.so) are built
+# for API 30+ and reference call_once@LIBC_R / mtx_*@LIBC_R / ... from libc.so.
+# Android 10's libc has none of these (they are static inlines below API 30),
+# so those drivers fail dlopen on API 29 with 'cannot locate symbol "call_once"'
+# (v0.1.7 hook_impl.log evidence). This shim exports the same symbols with
+# the same LIBC_R version and is preloaded RTLD_GLOBAL before the driver
+# dlopen (hook_impl.cpp driver namespace + adreno_driver_loader.cpp app
+# namespace). See c11_threads_shim.c for the full root-cause note.
+# -------------------------------------------------------------------------------
+add_library(c11_shim SHARED c11_threads_shim.c)
+target_compile_options(c11_shim PRIVATE -Wall -Wextra)
+target_link_options(c11_shim PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/c11_threads.map")
+set_target_properties(c11_shim PROPERTIES
+    SONAME "libc11_shim.so"
+)
+
 add_library(lsfg-android SHARED
     adreno_driver_loader.cpp
     lsfg_jni.cpp

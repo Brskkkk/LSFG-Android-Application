@@ -386,6 +386,23 @@ bool load_custom_vulkan_driver(const std::string &hookLibDir,
         g_preloadNote = "stock libvulkan was already mapped before hook install (case a — the hook cannot intercept a loader that is already resident; force-close and reopen)";
         LOGW("%s", g_preloadNote.c_str());
     }
+    // LSFG-Android v0.1.8: preload the C11 threads shim into the app
+    // namespace (RTLD_GLOBAL) before AdrenoTools opens the driver. Modern
+    // Turnip needs call_once@LIBC_R (etc.) which Android 10's libc cannot
+    // provide (see c11_threads_shim.c). hook_impl.cpp additionally preloads
+    // the same shim into the driver namespace itself; this app-namespace
+    // preload covers parent-namespace fallback lookup. Non-fatal on failure.
+    {
+        const std::string shimPath = hookLibDir + "/libc11_shim.so";
+        dlerror();
+        void *shim = dlopen(shimPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
+        if (shim != nullptr) {
+            LOGI("C11 threads shim preloaded (app namespace): %s", shimPath.c_str());
+        } else {
+            const char *e = dlerror();
+            LOGW("C11 threads shim preload failed: %s — drivers built for API 29 are unaffected", e ? e : "(unknown)");
+        }
+    }
     // NOTE: if a *different* driver was already loaded in this process we
     // cannot unload it. We still try loading the new one; AdrenoTools will
     // create a new isolated namespace. In practice the UI restarts the process.

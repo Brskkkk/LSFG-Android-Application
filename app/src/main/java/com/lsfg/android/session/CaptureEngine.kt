@@ -355,6 +355,7 @@ class CaptureEngine(
                 h,
             )
             LsfgLog.i(TAG, "LSFG mode active ${width}x${height} @${dpi}dpi flags=0x${flags.toString(16)}")
+            LsfgLog.i(TAG, "LSFG path: VirtualDisplay -> ImageReader -> native render loop -> overlay blit (single presentation path)")
         } else {
             runCatching { vd.resize(width, height, dpi) }
                 .onFailure { LsfgLog.w(TAG, "LSFG resize failed", it) }
@@ -388,6 +389,7 @@ class CaptureEngine(
             return
         }
         lsfgNativeInputEnabled = false
+        LsfgLog.i(TAG, "mirror path: VirtualDisplay-direct to overlay; native render loop idle in mirror mode (single presentation path, no double blit)")
         currentSurface = outputSurface
         currentW = width
         currentH = height

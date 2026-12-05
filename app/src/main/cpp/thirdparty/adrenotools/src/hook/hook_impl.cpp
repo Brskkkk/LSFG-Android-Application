@@ -146,6 +146,20 @@ __attribute__((visibility("default"))) void *hook_android_dlopen_ext(const char 
     // TODO: If there is already an instance of a Vulkan driver loaded hooks won't be applied, this will only be the case for skiavk generally
     // To fix this we would need to search /proc/self/maps for the file to a loaded instance of the library in order to read it to patch the soname and load it uniquely
     if (hook_params->featureFlags & ADRENOTOOLS_DRIVER_CUSTOM) {
+        // LSFG-Android v0.1.8: preload the C11 threads shim into THIS driver
+        // namespace (RTLD_GLOBAL) before dlopening the user's driver.
+        // Turnip drivers built for API 30+ need call_once@LIBC_R / mtx_*@LIBC_R
+        // / cnd_*@LIBC_R / thrd_*@LIBC_R from libc.so; Android 10's libc has
+        // none of them, so the driver fails dlopen with
+        // 'cannot locate symbol "call_once"'. libc11_shim.so (packaged in
+        // hookLibDir, i.e. nativeLibraryDir; hookLibDir is this namespace's
+        // default_library_path) exports those symbols versioned LIBC_R.
+        // Non-fatal if missing: drivers built for API 29 don't need it.
+        if (!linkernsbypass_namespace_dlopen("libc11_shim.so", RTLD_GLOBAL, driverNs)) {
+            LOGI("hook_android_dlopen_ext: libc11_shim.so not preloaded into driver namespace (%s) — drivers built for API 29 are unaffected", dlerror());
+        } else {
+            LOGI("hook_android_dlopen_ext: libc11_shim.so preloaded into driver namespace (C11 threads backfill for API 29)");
+        }
         LOGI("hook_android_dlopen_ext: loading custom driver: %s%s", hook_params->customDriverDir.c_str(), hook_params->customDriverName.c_str());
         void *handle{android_dlopen_ext(hook_params->customDriverName.c_str(), flags, &newExtinfo)};
         if (!handle) {

@@ -2398,7 +2398,7 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     if (!g.vk.framegenCapable) {
         totalMult = 1;
         g.multiplier = 0;
-        LOGW("Mirror mode (v0.1.7): effective multiplier=1x (gen=0 extra), pacing=vsync/cap (cap=%dHz queue=%d, never unbounded), LSFG presentContext NOT called — each captured frame presented once",
+        LOGW("Mirror mode (v0.1.8): effective multiplier=1x (gen=0 extra), pacing=vsync/cap (cap=%dHz queue=%d, never unbounded), LSFG presentContext NOT called — each captured frame presented once",
              g.targetFpsCapHz.load(std::memory_order_relaxed),
              g.queueDepth.load(std::memory_order_relaxed));
     }
