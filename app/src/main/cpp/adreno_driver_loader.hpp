@@ -40,8 +40,12 @@ std::string custom_driver_verification();
 std::string active_custom_driver_name();
 std::string custom_driver_last_error();
 
-// Use instead of volkInitialize() everywhere in the app. If a custom driver
-// is active, (re)applies volkInitializeCustom(customHandler); else stock.
+// Use instead of volkInitialize() everywhere in the app. v0.1.5 contract:
+// STOCK FALLBACK is primary — extraction/probe/session MUST work on the
+// system Vulkan 1.1 driver whenever no custom driver is VERIFIED. A failed
+// custom attempt never poisons this path (volk is reset to stock on failure).
+// The loud "custom claimed but not active" error is reported via
+// load_custom_vulkan_driver()/getDriverStatus(), never by failing the probe.
 VkResult ensure_volk_initialized();
 
 } // namespace lsfg_android

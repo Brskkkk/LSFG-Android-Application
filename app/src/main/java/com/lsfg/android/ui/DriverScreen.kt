@@ -144,7 +144,7 @@ fun DriverScreen(nav: NavHostController) {
             leadingIcon = Icons.Filled.Refresh, modifier = Modifier.fillMaxWidth(),
         )
         Text(
-            text = "Tip for Adreno 630 (LM-G710, Android 10), in order: 1) your Mr Purple T30 zip (vulkan.purple.so) — FauxVkDB shows the Mr Purple line gives Vulkan 1.4 + timeline semaphore on 630, so retry it first after this fix; 2) a standard Turnip libvulkan_freedreno.so zip (Banners-Turnip, whitebelyash/AdrenoToolsDrivers, or faux123 v1.2.10); 3) WinNative WN-Turnip. The loader accepts vulkan.purple.so and libvulkan_freedreno.so. Success looks like: logcat lsfg-adreno-driver VERIFY PASSED + Using GPU with API 1.3+ and timeline YES — never just loadCustomDriver OK.",
+            text = "Tip for Adreno 630 (LM-G710, Android 10), in order: 1) your Mr Purple T30 zip (vulkan.purple.so) — FauxVkDB shows the Mr Purple line gives Vulkan 1.4 + timeline semaphore on 630, so retry it first after this fix; 2) a standard Turnip libvulkan_freedreno.so zip (Banners-Turnip, whitebelyash/AdrenoToolsDrivers, or faux123 v1.2.10 — note faux123 v1.2.10 needs Android 11+ (minSdk 30), so on Android 10 prefer T30 or Banners-Turnip); 3) WinNative WN-Turnip. The loader accepts vulkan.purple.so and libvulkan_freedreno.so. Success looks like: logcat lsfg-adreno-driver VERIFY PASSED + Using GPU with API 1.3+ and timeline YES — never just loadCustomDriver OK.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

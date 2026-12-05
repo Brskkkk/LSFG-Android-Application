@@ -13,8 +13,8 @@ android {
         applicationId = "com.lsfg.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.1.4-adrenotools-fix"
+        versionCode = 4
+        versionName = "0.1.5-adrenotools-fix2"
 
         // ABI filtering is handled by the splits { abi } block below (which
         // both restricts the build set to arm64-v8a/x86_64 and emits per-ABI

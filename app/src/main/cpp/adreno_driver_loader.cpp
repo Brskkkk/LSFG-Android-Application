@@ -18,14 +18,50 @@ void setCustomVkGetInstanceProcAddr(PFN_vkGetInstanceProcAddr handler);
 
 namespace lsfg_android {
 namespace {
+// ---------------------------------------------------------------------------
+// Shim for framegen's Instance() when a direct Mesa/Turnip ICD driver handle
+// is in play. When AdrenoTools hands back a handle that is the custom driver
+// itself (not the system loader dispatching to it), the driver may only
+// export vk_icdGetInstanceProcAddr / vk_icdNegotiateLoaderICDInterfaceVersion
+// per the Mesa ICD spec, not vkGetInstanceProcAddr. Our wrapper tries,
+// in order: ICD proc-addr -> direct vkGetInstanceProcAddr -> dlsym fallback.
+// When the handle is the system loader (normal AdrenoTools hook path),
+// direct vkGetInstanceProcAddr is the path that resolves it; the ICD tries
+// simply miss and fall through. Declared here, defined below, used only
+// after resolve_custom_handler() succeeds.
+// ---------------------------------------------------------------------------
+PFN_vkGetInstanceProcAddr g_custom_handler_store = nullptr; // wrapper or direct
+PFN_vkGetInstanceProcAddr g_icd_get_proc = nullptr;
+PFN_vkGetInstanceProcAddr g_direct_get_proc = nullptr;
+void *g_icd_lib_handle = nullptr;
+
+PFN_vkVoidFunction vk_icd_wrapper_get_instance_proc(VkInstance instance, const char *pName);
+} // namespace
+
+namespace {
 std::mutex g_mu;
-void *g_handle = nullptr;
-PFN_vkGetInstanceProcAddr g_handler = nullptr;
+void *g_handle = nullptr;    // adrenotools handle (loader or direct driver)
+PFN_vkGetInstanceProcAddr g_handler = nullptr; // resolved custom handler to give volk
 std::string g_name;
 std::string g_error;
 std::string g_verify;          // "GPU name | driverName | API x.y.z | timeline YES/NO"
 bool g_verified = false;       // true only when verification proved Turnip/Mesa is active
+bool g_customFailed = false;   // a custom attempt failed in this process — never poison stock
 bool g_stockInitialized = false; // true once any Vulkan call ran with the STOCK driver in this process
+
+void reset_volk_to_stock_locked() {
+    // Caller holds g_mu. Never leave a broken custom handler registered.
+    ::LSFG::Core::setCustomVkGetInstanceProcAddr(nullptr);
+    g_custom_handler_store = nullptr;
+    g_icd_get_proc = nullptr;
+    g_direct_get_proc = nullptr;
+    volkInitialize();
+    if (vkCreateInstance == nullptr) {
+        LOGW("reset_volk_to_stock: stock volkInitialize left vkCreateInstance null (driver not verified)");
+    } else {
+        LOGI("reset_volk_to_stock: volk reset to STOCK driver (extraction/probe will use system Vulkan 1.1)");
+    }
+}
 } // namespace
 
 #if defined(__aarch64__)
@@ -35,7 +71,125 @@ bool g_stockInitialized = false; // true once any Vulkan call ran with the STOCK
 #include <adrenotools/driver.h>
 #include <sys/stat.h>
 
+// Mesa ICD negotiation types (Vulkan spec: 'Loader-ICD Interface' /
+// 'Proposed ICD Loader Interface'). Kept minimal — we only need the
+// GetInstanceProcAddr slot for the wrapper.
+typedef VkResult (*PFN_vk_icdNegotiateLoaderICDInterfaceVersion)(void *);
+typedef PFN_vkVoidFunction (*PFN_vk_icdGetInstanceProcAddr)(VkInstance, const char *);
+
 namespace {
+
+// Wrapper used as the stable handler handed to volkInitializeCustom() and
+// LSFG::Core::setCustomVkGetInstanceProcAddr(). Tries ICD first
+// (Mesa Turnip style), then direct vkGetInstanceProcAddr (Mr Purple / loader
+// style), then a final dlsym fallback so a driver that only exports raw
+// function names still resolves.
+// NOTE: reads g_custom_handler_store et al. without g_mu (volk calls it from
+// any thread); those globals are only assigned under g_mu before the handler
+// is published to volk/framegen, so publication is ordered.
+PFN_vkVoidFunction vk_icd_wrapper_get_instance_proc(VkInstance instance, const char *pName) {
+    if (pName == nullptr) return nullptr;
+    if (g_icd_get_proc != nullptr) {
+        auto fp = g_icd_get_proc(instance, pName);
+        if (fp != nullptr) return fp;
+    }
+    if (g_direct_get_proc != nullptr) {
+        auto fp = g_direct_get_proc(instance, pName);
+        if (fp != nullptr) return fp;
+    }
+    // Last resort: dlsym the raw function name off the driver handle.
+    if (g_icd_lib_handle != nullptr) {
+        void *p = dlsym(g_icd_lib_handle, pName);
+        if (p != nullptr) return reinterpret_cast<PFN_vkVoidFunction>(p);
+    }
+    return nullptr;
+}
+
+// Build the custom handler for an adrenotools handle. Fills g_handler
+// (wrapper when ICD style, direct otherwise) and the wrapper globals.
+// Returns true only when the handler resolves vkCreateInstance +
+// vkEnumeratePhysicalDevices + vkGetPhysicalDeviceProperties. On false,
+// g_error explains exactly what was found (HMI-only vs loader vs ICD).
+bool resolve_custom_handler(void *h) {
+    // Clear any stale dlerror before dlsym chain.
+    dlerror();
+    g_icd_lib_handle = h;
+    g_direct_get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(h, "vkGetInstanceProcAddr"));
+    const char *e1 = dlerror();
+    g_icd_get_proc = reinterpret_cast<PFN_vk_icdGetInstanceProcAddr>(dlsym(h, "vk_icdGetInstanceProcAddr"));
+    const char *e2 = dlerror();
+    auto negotiate = reinterpret_cast<PFN_vk_icdNegotiateLoaderICDInterfaceVersion>(
+        dlsym(h, "vk_icdNegotiateLoaderICDInterfaceVersion"));
+    const char *e3 = dlerror();
+    void *hmi = dlsym(h, "HMI");
+    void *directCreate = dlsym(h, "vkCreateInstance");
+
+    LOGI("resolve: vkGetInstanceProcAddr=%p (%s) vk_icdGetInstanceProcAddr=%p (%s) negotiate=%p (%s) HMI=%p vkCreateInstance-sym=%p",
+         (void *)g_direct_get_proc, e1 ? e1 : "(none)",
+         (void *)g_icd_get_proc, e2 ? e2 : "(none)",
+         (void *)negotiate, e3 ? e3 : "(none)",
+         hmi, directCreate);
+
+    // Mesa ICD negotiation: if the driver speaks vk_icdNegotiate..., run it
+    // so the interface version is agreed before we start resolving. We keep
+    // the negotiated GetInstanceProcAddr if it provides one, otherwise the
+    // plain vk_icdGetInstanceProcAddr above is used via the wrapper.
+    if (negotiate != nullptr && g_icd_get_proc == nullptr) {
+        // Minimal interface block: sType + GetInstanceProcAddr slot. The ICD
+        // fills pfnGetInstanceProcAddr; we try to harvest it.
+        struct MinimalICDInterface {
+            uint32_t sType;
+            void *pfnGetInstanceProcAddr;
+            void *pfnGetPhysicalDeviceProcAddr;
+            void *pfnNegotiateLoaderICDInterfaceVersion;
+        };
+        MinimalICDInterface iface{0, nullptr, nullptr, (void *)negotiate};
+        VkResult nr = negotiate(&iface);
+        LOGI("resolve: vk_icdNegotiateLoaderICDInterfaceVersion -> %d pfnGetInstanceProcAddr=%p", (int)nr, iface.pfnGetInstanceProcAddr);
+        if (nr == VK_SUCCESS && iface.pfnGetInstanceProcAddr != nullptr) {
+            g_icd_get_proc = reinterpret_cast<PFN_vk_icdGetInstanceProcAddr>(iface.pfnGetInstanceProcAddr);
+            LOGI("resolve: using negotiated ICD GetInstanceProcAddr %p", (void *)g_icd_get_proc);
+        }
+    }
+
+    if (g_icd_get_proc == nullptr && g_direct_get_proc == nullptr) {
+        if (hmi != nullptr) {
+            g_error = "Custom driver only exports HMI (freedreno HAL module, 0 Vulkan proc-addr symbols) — "
+                      "no vkGetInstanceProcAddr / vk_icdGetInstanceProcAddr to dispatch through. "
+                      "This happens when AdrenoTools returned the freedreno .so directly instead of the system loader handle. "
+                      "Use a loader-style driver (vulkan.purple.so exports vkGetInstanceProcAddr) or rebuild freedreno with "
+                      "VK_ANDROID_external_memory_android_hardware_buffer ICD exports. File: " + g_name;
+        } else {
+            g_error = "Custom driver handle exposes no vkGetInstanceProcAddr / vk_icdGetInstanceProcAddr "
+                      "(dlsym both failed; negotiate=" + std::string(negotiate ? "present" : "absent") +
+                      ") — cannot resolve vkCreateInstance/vkEnumeratePhysicalDevices/vkGetPhysicalDeviceProperties. File: " + g_name;
+        }
+        LOGE("resolve FAILED: %s", g_error.c_str());
+        g_icd_lib_handle = nullptr;
+        g_icd_get_proc = nullptr;
+        g_direct_get_proc = nullptr;
+        return false;
+    }
+
+    // Stable wrapper handed to volk/framegen. When only the direct loader
+    // proc exists we could hand it through bare, but the wrapper keeps one
+    // stable contract and still falls back to dlsym for odd drivers.
+    g_handler = &vk_icd_wrapper_get_instance_proc;
+    g_custom_handler_store = g_handler;
+
+    if (g_handler(nullptr, "vkCreateInstance") == nullptr ||
+        g_handler(nullptr, "vkEnumeratePhysicalDevices") == nullptr ||
+        g_handler(nullptr, "vkGetPhysicalDeviceProperties") == nullptr) {
+        g_error = "Custom driver handler cannot resolve vkCreateInstance/vkEnumeratePhysicalDevices/vkGetPhysicalDeviceProperties "
+                  "(present: vk_icdGetInstanceProcAddr=" + std::string(g_icd_get_proc ? "yes" : "no") +
+                  " vkGetInstanceProcAddr=" + std::string(g_direct_get_proc ? "yes" : "no") + "). File: " + g_name;
+        LOGE("resolve FAILED handler sanity: %s", g_error.c_str());
+        return false;
+    }
+    LOGI("resolve OK: custom handler resolves core functions (icd=%s direct=%s)",
+         g_icd_get_proc ? "yes" : "no", g_direct_get_proc ? "yes" : "no");
+    return true;
+}
 
 // Verify the custom driver is REALLY active: create a temp instance through
 // the freshly-registered custom handler, enumerate GPU, log + record what we
@@ -46,11 +200,12 @@ namespace {
 // process before we hooked, or the driver failed to load in the hook
 // namespace). Callers MUST NOT report OK on false. NOTE: runs while g_mu is
 // held; use volk globals directly, never call ensure_volk_initialized() here.
-// On return the loader globals are reset to the custom handler so the next
-// real vkCreateInstance goes through the custom driver.
+// On success the loader globals are left aimed at the custom handler; on
+// failure caller is responsible for reset_volk_to_stock_locked().
 bool verify_custom_driver_active() {
     if (g_handler == nullptr) return false;
-    // Handler sanity: every driver must resolve these three.
+    // Handler sanity already performed in resolve_custom_handler(); re-check
+    // cheaply so a stale wrapper can never produce a fake OK.
     if (g_handler(nullptr, "vkCreateInstance") == nullptr ||
         g_handler(nullptr, "vkEnumeratePhysicalDevices") == nullptr ||
         g_handler(nullptr, "vkGetPhysicalDeviceProperties") == nullptr) {
@@ -173,7 +328,8 @@ bool load_custom_vulkan_driver(const std::string &hookLibDir,
     // the STOCK driver in this process (probeShaders runs at first launch),
     // libvulkan.so is already resident and AdrenoTools cannot substitute the
     // custom driver mid-process (see hook_impl.cpp TODO + adrenotools docs).
-    // Refuse with a clear restart instruction instead of a fake OK.
+    // Refuse with a clear restart instruction instead of a fake OK. Do NOT
+    // poison: we leave volc on stock so extraction still works.
     if (g_handle == nullptr && g_stockInitialized) {
         g_error = "Vulkan is already initialized with the STOCK driver in this process (probe/session ran before the driver was picked). "
                   "A custom driver cannot replace it mid-process. FORCE-CLOSE the app completely and reopen — the driver will load at startup before any Vulkan init. "
@@ -181,14 +337,23 @@ bool load_custom_vulkan_driver(const std::string &hookLibDir,
         errorOut = g_error; LOGE("%s", g_error.c_str()); return false;
     }
     if (g_handle != nullptr && g_name == driverName) {
-        volkInitializeCustom(g_handler);
-        if (!g_verified) {
-            errorOut = g_error.empty() ? "Custom driver was loaded but verification did not prove Turnip is active." : g_error;
-            LOGE("Custom driver %s re-apply: STILL NOT VERIFIED (%s)", g_name.c_str(), errorOut.c_str());
+        if (g_verified) {
+            volkInitializeCustom(g_handler);
+            LOGI("Custom driver already loaded + verified: %s (%s)", g_name.c_str(), g_verify.c_str());
+            errorOut.clear(); return true;
+        }
+        // Previously failed: never re-apply a broken handler. Ensure stock.
+        if (g_customFailed) {
+            errorOut = g_error.empty() ? "Custom driver previously failed verification in this process — restart the app." : g_error;
+            LOGE("Custom driver %s re-apply: previously FAILED, keeping STOCK (%s)", g_name.c_str(), errorOut.c_str());
+            reset_volk_to_stock_locked();
             return false;
         }
-        LOGI("Custom driver already loaded + verified: %s (%s)", g_name.c_str(), g_verify.c_str());
-        errorOut.clear(); return true;
+        // Defensive: unverified + not explicitly failed — treat as failed.
+        errorOut = g_error.empty() ? "Custom driver was loaded but verification did not prove Turnip is active." : g_error;
+        LOGE("Custom driver %s re-apply: STILL NOT VERIFIED (%s)", g_name.c_str(), errorOut.c_str());
+        reset_volk_to_stock_locked();
+        return false;
     }
     // NOTE: if a *different* driver was already loaded in this process we
     // cannot unload it. We still try loading the new one; AdrenoTools will
@@ -205,27 +370,36 @@ bool load_custom_vulkan_driver(const std::string &hookLibDir,
         g_error = std::string("adrenotools_open_libvulkan returned null") +
                   (e ? std::string(": ") + e : "") +
                   " — driver may be for the wrong GPU/Android, or hook libs missing. Falling back to stock.";
-        errorOut = g_error; LOGE("%s", g_error.c_str()); return false;
+        g_customFailed = true;
+        errorOut = g_error; LOGE("%s", g_error.c_str());
+        reset_volk_to_stock_locked();
+        return false;
     }
-    auto handler = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(h, "vkGetInstanceProcAddr"));
-    if (handler == nullptr) {
-        const char *e = dlerror();
-        g_error = std::string("dlsym(vkGetInstanceProcAddr) failed") + (e ? std::string(": ") + e : "");
-        errorOut = g_error; LOGE("%s", g_error.c_str()); return false;
+    // Resolve via ICD-first wrapper (handles purple loader-style + freedreno
+    // ICD-style + system-loader dispatch). Never dlsym vkGetInstanceProcAddr alone.
+    g_handle = h; g_name = driverName; g_verified = false; g_verify.clear(); g_customFailed = false;
+    if (!resolve_custom_handler(h)) {
+        // Keep the handle for diagnostics but never register a broken handler:
+        // reset to stock so extraction/probe keep working (v0.1.4 regression fix).
+        g_customFailed = true;
+        errorOut = g_error;
+        LOGE("Custom driver %s: handler resolution failed — resetting to STOCK (extraction still works on stock 1.1)", g_name.c_str());
+        reset_volk_to_stock_locked();
+        return false;
     }
-    g_handle = h; g_handler = handler; g_name = driverName; g_verified = false; g_verify.clear();
-    ::LSFG::Core::setCustomVkGetInstanceProcAddr(handler);
-    volkInitializeCustom(handler);
+    ::LSFG::Core::setCustomVkGetInstanceProcAddr(g_handler);
+    volkInitializeCustom(g_handler);
     LOGI("Custom Vulkan driver dlopen OK via AdrenoTools: %s dir=%s hookDir=%s — verifying which GPU/driver is really active...",
          g_name.c_str(), dir.c_str(), hookLibDir.c_str());
     if (!verify_custom_driver_active()) {
         if (g_error.empty()) g_error = "Verification did not prove the custom driver is active (see lsfg-adreno-driver log).";
         errorOut = g_error;
-        // Keep g_handle set so we do not retry a hopeless dlopen every frame,
-        // but report FAILURE so the UI/log never claim a false OK.
+        g_customFailed = true;
+        LOGE("Custom driver %s: verification FAILED (%s) — resetting to STOCK (extraction still works on stock 1.1)", g_name.c_str(), errorOut.c_str());
+        reset_volk_to_stock_locked();
         return false;
     }
-    g_verified = true; g_error.clear();
+    g_verified = true; g_error.clear(); g_customFailed = false;
     LOGI("Custom Vulkan driver VERIFIED via AdrenoTools: %s (%s)",
          g_name.c_str(), g_verify.c_str());
     errorOut.clear();
@@ -234,13 +408,24 @@ bool load_custom_vulkan_driver(const std::string &hookLibDir,
 
 VkResult ensure_volk_initialized() {
     std::lock_guard<std::mutex> lock(g_mu);
-    if (g_handle != nullptr && g_handler != nullptr) {
+    // STOCK FALLBACK (v0.1.5 regression fix): extraction/probe MUST work on
+    // the system Vulkan 1.1 driver whenever no custom driver is VERIFIED.
+    // A failed custom attempt must never poison the probe — the v0.1.4 bug
+    // was gating stock on custom verification and leaving a broken handler
+    // registered. Loud error for "custom claimed but not active" lives in
+    // load_custom_vulkan_driver/getDriverStatus, NOT here.
+    if (g_verified && g_handle != nullptr && g_handler != nullptr) {
         volkInitializeCustom(g_handler);
         if (vkCreateInstance == nullptr) {
-            LOGE("ensure_volk_initialized: vkCreateInstance is null after volkInitializeCustom — custom handler unusable");
-            return VK_ERROR_INITIALIZATION_FAILED;
+            LOGW("ensure_volk_initialized: custom verified but vkCreateInstance null — falling back to STOCK (no fake OK)");
+            reset_volk_to_stock_locked();
+        } else {
+            return VK_SUCCESS;
         }
-        return VK_SUCCESS;
+        // Fall through to stock below.
+    } else if (g_handle != nullptr && !g_verified) {
+        LOGW("ensure_volk_initialized: custom driver %s not verified (failed=%d) — using STOCK for extraction/probe/session (allowed; framegen warns if 1.1 lacks timeline)",
+             g_name.c_str(), g_customFailed ? 1 : 0);
     }
     g_stockInitialized = true;
     VkResult r = volkInitialize();
