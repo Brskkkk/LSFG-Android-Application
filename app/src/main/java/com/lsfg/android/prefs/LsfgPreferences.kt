@@ -58,6 +58,8 @@ data class LsfgConfig(
     val queueDepth: Int,
     val autoEnabledApps: Set<String>,
     val trustedOverlay: Boolean,
+    val customDriverLibName: String?,
+    val customDriverZipName: String?,
 )
 
 enum class DrawerEdge(val prefValue: String) {
@@ -269,6 +271,8 @@ class LsfgPreferences(ctx: Context) {
         queueDepth = prefs.getInt(KEY_QUEUE_DEPTH, PacingDefaults.QUEUE_DEPTH).coerceIn(2, 6),
         autoEnabledApps = decodeAutoEnabledApps(prefs.getString(KEY_AUTO_ENABLED_APPS, null)),
         trustedOverlay = prefs.getBoolean(KEY_TRUSTED_OVERLAY, false),
+        customDriverLibName = prefs.getString(KEY_CUSTOM_DRIVER_LIB, null),
+        customDriverZipName = prefs.getString(KEY_CUSTOM_DRIVER_ZIP, null),
     )
 
     fun getAutoEnabledApps(): Set<String> =
@@ -361,6 +365,9 @@ class LsfgPreferences(ctx: Context) {
     fun setQueueDepth(value: Int) = prefs.edit().putInt(KEY_QUEUE_DEPTH, value.coerceIn(2, 6)).apply()
 
     fun setTrustedOverlay(value: Boolean) = prefs.edit().putBoolean(KEY_TRUSTED_OVERLAY, value).apply()
+    fun setCustomDriver(libName: String, zipName: String) = prefs.edit()
+        .putString(KEY_CUSTOM_DRIVER_LIB, libName).putString(KEY_CUSTOM_DRIVER_ZIP, zipName).apply()
+    fun clearCustomDriver() = prefs.edit().putString(KEY_CUSTOM_DRIVER_LIB, null).putString(KEY_CUSTOM_DRIVER_ZIP, null).apply()
 
     companion object {
         private const val FILE = "lsfg_prefs"
@@ -411,6 +418,8 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_QUEUE_DEPTH = "pacing_queue_depth"
         private const val KEY_AUTO_ENABLED_APPS = "auto_enabled_apps"
         private const val KEY_TRUSTED_OVERLAY = "trusted_overlay"
+        private const val KEY_CUSTOM_DRIVER_LIB = "custom_driver_lib"
+        private const val KEY_CUSTOM_DRIVER_ZIP = "custom_driver_zip"
 
         private fun decodeAutoEnabledApps(raw: String?): Set<String> {
             if (raw.isNullOrEmpty()) return emptySet()

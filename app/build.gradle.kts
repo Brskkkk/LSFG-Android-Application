@@ -13,8 +13,8 @@ android {
         applicationId = "com.lsfg.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.2"
+        versionCode = 2
+        versionName = "0.1.3-adrenotools"
 
         // ABI filtering is handled by the splits { abi } block below (which
         // both restricts the build set to arm64-v8a/x86_64 and emits per-ABI
@@ -122,7 +122,7 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            useLegacyPackaging = false
+            useLegacyPackaging = true // required so AdrenoTools can find hook libs in nativeLibraryDir
         }
     }
 }

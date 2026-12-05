@@ -73,7 +73,16 @@ add_subdirectory("${LSFG_ROOT}/framegen" "${CMAKE_BINARY_DIR}/framegen" EXCLUDE_
 find_library(log-lib log)
 find_library(neuralnetworks-lib neuralnetworks)
 
+# libadrenotools was forced to arm64-v8a only. On x86_64 our loader is a stub.
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    add_subdirectory("thirdparty/adrenotools" "${CMAKE_BINARY_DIR}/adrenotools" EXCLUDE_FROM_ALL)
+    set(LSFG_HAS_ADRENOTOOLS 1)
+else()
+    set(LSFG_HAS_ADRENOTOOLS 0)
+endif()
+
 add_library(lsfg-android SHARED
+    adreno_driver_loader.cpp
     lsfg_jni.cpp
     android_shader_loader.cpp
     android_vk_probe.cpp
@@ -86,6 +95,11 @@ add_library(lsfg-android SHARED
     cpu_postprocess.cpp
     crash_reporter.cpp
 )
+
+if(LSFG_HAS_ADRENOTOOLS)
+    target_include_directories(lsfg-android PRIVATE "thirdparty/adrenotools/include")
+    target_link_libraries(lsfg-android PRIVATE adrenotools)
+endif()
 
 target_link_libraries(lsfg-android
     PRIVATE

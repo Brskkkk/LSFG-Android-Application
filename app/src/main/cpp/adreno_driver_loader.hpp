@@ -1,0 +1,44 @@
+#pragma once
+// Custom Vulkan driver loading via libadrenotools (bylaws/libadrenotools).
+//
+// Sequence (Vulkan-only app, matches AdrenoToolsTest + NocturneRecomp):
+//   1. adrenotools_open_libvulkan(RTLD_NOW|RTLD_LOCAL, ADRENOTOOLS_DRIVER_CUSTOM,
+//        tmp=nullptr, hookLibDir=nativeLibraryDir, customDriverDir, customDriverName,
+//        nullptr, nullptr)  -- BEFORE any vkCreateInstance / volkInitialize
+//   2. dlsym(handle, "vkGetInstanceProcAddr")
+//   3. volkInitializeCustom(that handler)  -- makes volk skip the system loader,
+//      so every later volkLoadInstance/volkLoadDevice resolves through the
+//      custom driver. Framegen's Instance() calls volkInitialize() again, so
+//      it is patched (lsfg-vk-android) to call volkInitializeCustom() with the
+//      handler we register via LSFG::Core::setCustomVkGetInstanceProcAddr().
+//   4. Only then vkCreateInstance().
+//
+// If step 1/2 fails we log the real dlerror + a plain-English reason and fall
+// back to the stock driver (volkInitialize), so LSFG still runs. A custom
+// driver once loaded in a process cannot be unloaded: reset-to-stock means
+// "clear prefs/files, next process start uses stock" (UI says so).
+#include <string>
+#include <volk.h>
+
+namespace lsfg_android {
+
+// Load a custom driver previously extracted to driverDir/driverName.
+// hookLibDir MUST be ApplicationInfo.nativeLibraryDir (contains
+// libmain_hook.so / libhook_impl.so) and useLegacyPackaging must be true.
+// Returns true on success. On failure errorOut gets the reason and the
+// caller must fall back to stock. Idempotent: a second call for the same
+// driver just re-applies volkInitializeCustom().
+bool load_custom_vulkan_driver(const std::string &hookLibDir,
+                               const std::string &driverDir,
+                               const std::string &driverName,
+                               std::string &errorOut);
+
+bool is_custom_driver_active();
+std::string active_custom_driver_name();
+std::string custom_driver_last_error();
+
+// Use instead of volkInitialize() everywhere in the app. If a custom driver
+// is active, (re)applies volkInitializeCustom(customHandler); else stock.
+VkResult ensure_volk_initialized();
+
+} // namespace lsfg_android

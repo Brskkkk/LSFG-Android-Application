@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -572,6 +573,15 @@ fun HomeScreen(nav: NavHostController) {
             onClick = { nav.navigate(Routes.AUTOMATIC_OVERLAY) },
         )
 
+        StepCard(
+            number = if (SHOW_IMAGE_QUALITY) 7 else 6,
+            title = "Load Vulkan Driver (AdrenoTools)",
+            subtitle = if (state.customDriverLibName != null) "Custom: ${state.customDriverLibName}" else "Stock driver — tap to load a Turnip driver",
+            status = if (state.customDriverLibName != null) StatusTone.Good else StatusTone.Neutral,
+            statusLabel = if (state.customDriverLibName != null) "Custom" else "Stock",
+            onClick = { nav.navigate(Routes.DRIVER) },
+        )
+
         // Footer actions
         LsfgCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -584,6 +594,12 @@ fun HomeScreen(nav: NavHostController) {
                     text = stringResource(R.string.nav_tutorial),
                     onClick = { nav.navigate(Routes.TUTORIAL) },
                     leadingIcon = Icons.Filled.School,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LsfgSecondaryButton(
+                    text = "Load Vulkan Driver (AdrenoTools)",
+                    onClick = { nav.navigate(Routes.DRIVER) },
+                    leadingIcon = Icons.Filled.Memory,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LsfgSecondaryButton(

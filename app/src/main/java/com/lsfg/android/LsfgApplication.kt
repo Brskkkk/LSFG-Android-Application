@@ -2,6 +2,7 @@ package com.lsfg.android
 
 import android.app.Application
 import com.lsfg.android.session.CrashReporter
+import com.lsfg.android.session.GpuDriverManager
 import com.lsfg.android.session.LsfgLog
 
 class LsfgApplication : Application() {
@@ -12,5 +13,7 @@ class LsfgApplication : Application() {
         // already loads the .so; the call below only configures the handler).
         CrashReporter.install(this)
         LsfgLog.init(this)
+        // Load custom Vulkan driver BEFORE any Vulkan init (probe/session).
+        runCatching { GpuDriverManager.ensureLoaded(this) }
     }
 }

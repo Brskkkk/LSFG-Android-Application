@@ -9,6 +9,7 @@
 #include "android_shader_loader.hpp"
 #include "android_vk_probe.hpp"
 #include "crash_reporter.hpp"
+#include "adreno_driver_loader.hpp"
 #include "lsfg_render_loop.hpp"
 #include "nnapi_npu.hpp"
 
@@ -296,4 +297,30 @@ Java_com_lsfg_android_session_NativeBridge_reportShizukuTiming(
 extern "C" JNIEXPORT void JNICALL
 Java_com_lsfg_android_session_NativeBridge_destroyContext(JNIEnv * /*env*/, jobject /*thiz*/) {
     lsfg_android::shutdownRenderLoop();
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_lsfg_android_session_NativeBridge_loadCustomDriver(
+        JNIEnv *env, jobject /*thiz*/, jstring hookLibDir, jstring driverDir, jstring driverName) {
+    std::string err;
+    bool ok = lsfg_android::load_custom_vulkan_driver(
+        jstring_to_std(env, hookLibDir), jstring_to_std(env, driverDir), jstring_to_std(env, driverName), err);
+    std::string out = ok ? ("OK: " + lsfg_android::active_custom_driver_name())
+                         : ("ERROR: " + err + " | Falling back to stock driver.");
+    return env->NewStringUTF(out.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_lsfg_android_session_NativeBridge_getDriverStatus(JNIEnv *env, jobject /*thiz*/) {
+    if (lsfg_android::is_custom_driver_active()) {
+        return env->NewStringUTF(("CUSTOM: " + lsfg_android::active_custom_driver_name()).c_str());
+    }
+    std::string e = lsfg_android::custom_driver_last_error();
+    if (!e.empty()) return env->NewStringUTF(("STOCK (custom failed: " + e + ")").c_str());
+    return env->NewStringUTF("STOCK");
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_lsfg_android_session_NativeBridge_isCustomDriverActive(JNIEnv *env, jobject /*thiz*/) {
+    return lsfg_android::is_custom_driver_active() ? JNI_TRUE : JNI_FALSE;
 }

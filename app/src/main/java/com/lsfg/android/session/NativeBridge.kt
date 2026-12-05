@@ -19,6 +19,11 @@ object NativeBridge {
     /** Returns the liblsfg-android.so build version string. Used as a cheap sanity check. */
     external fun nativeVersion(): String
 
+    /** Loads the custom Vulkan driver via AdrenoTools. Returns "OK: <lib>" or "ERROR: ... Falling back...". Must run before Vulkan init for full effect; safe/idempotent to call again. */
+    external fun loadCustomDriver(hookLibDir: String, driverDir: String, driverName: String): String
+    external fun getDriverStatus(): String
+    external fun isCustomDriverActive(): Boolean
+
     /**
      * Installs native signal handlers (SIGSEGV/SIGABRT/SIGBUS/SIGFPE/SIGILL) that write a
      * crash report to [crashPath] and mirror every native LOG* call into [logPath].

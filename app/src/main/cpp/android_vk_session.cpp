@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 
+#include "adreno_driver_loader.hpp"
 #include "crash_reporter.hpp"
 
 #define LOG_TAG "lsfg-vk-session"
@@ -150,7 +151,7 @@ uint32_t find_compute_family(VkPhysicalDevice phys) {
 int create_session(VulkanSession &out) {
     if (out.initialized()) return kSessionAlreadyInitialized;
 
-    if (volkInitialize() != VK_SUCCESS) {
+    if (ensure_volk_initialized() != VK_SUCCESS) {
         LOGE("volkInitialize failed");
         return kSessionNoVulkan;
     }

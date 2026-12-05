@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "adreno_driver_loader.hpp"
 #include "crash_reporter.hpp"
 
 #define LOG_TAG "lsfg-vk-probe"
@@ -46,7 +47,7 @@ struct VulkanState {
 };
 
 bool create_instance_and_device(VulkanState &out) {
-    if (volkInitialize() != VK_SUCCESS) {
+    if (ensure_volk_initialized() != VK_SUCCESS) {
         LOGE("volkInitialize failed — no Vulkan loader on this device?");
         return false;
     }
@@ -184,7 +185,7 @@ bool device_supports_float16() {
     // because we want a yes/no answer for the UI, not a working device. A
     // separate VkInstance is fine — the cost is one volkInitialize and one
     // vkEnumeratePhysicalDevices, both well under a frame.
-    if (volkInitialize() != VK_SUCCESS) {
+    if (ensure_volk_initialized() != VK_SUCCESS) {
         return false;
     }
     const VkApplicationInfo appInfo{
@@ -243,7 +244,7 @@ bool device_supports_vulkan_memory_model() {
     // VkPhysicalDeviceVulkan12Features); on 1.1 it's gated by
     // VK_KHR_vulkan_memory_model. We accept either signal — both gate the same
     // OpCapability VulkanMemoryModel that the bundled DXBC translator emits.
-    if (volkInitialize() != VK_SUCCESS) {
+    if (ensure_volk_initialized() != VK_SUCCESS) {
         return false;
     }
     const VkApplicationInfo appInfo{

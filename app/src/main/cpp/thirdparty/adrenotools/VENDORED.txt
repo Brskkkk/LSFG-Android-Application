@@ -1,0 +1,1 @@
+Vendored from https://github.com/bylaws/libadrenotools (BSD-2-Clause, Billy Laws) — see LICENSE in this folder. Built only on arm64-v8a; x86_64 uses the stub in ../adreno_driver_loader.cpp.

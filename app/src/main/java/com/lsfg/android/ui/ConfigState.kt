@@ -69,6 +69,8 @@ private val shared: MutableStateFlow<LsfgConfig> = MutableStateFlow(
         queueDepth = PacingDefaults.QUEUE_DEPTH,
         autoEnabledApps = emptySet(),
         trustedOverlay = false,
+        customDriverLibName = null,
+        customDriverZipName = null,
     )
 )
 
