@@ -22,6 +22,18 @@ object GpuDriverManager {
 
     // Pure helpers (unit-testable on JVM, no Android deps)
     internal val PREFERRED = listOf(
+        // v0.1.9: the Android-10 compat wrapper MUST win over the raw
+        // Turnip .so when both are in the zip. libdd_turnip_android10.so
+        // DT_NEEDEDs libvulkan_freedreno.so, so dlopening the wrapper pulls
+        // the driver in as a dependency and the driver's UND
+        // call_once@LIBC_R (etc.) resolve against the wrapper's defined
+        // LIBC_R symbols. Loading the raw freedreno .so directly fails on
+        // API 29 with 'cannot locate symbol "call_once"'. Tested on the
+        // exact LG G7 LM-G710 / Adreno 630 / Android 10 by huner-c
+        // (droiddeck-android10-turnip-compat, Vulkan 1.3.363 loaded).
+        // installFromUri already copies sibling .so files, so the raw
+        // driver lands next to the wrapper for the DT_NEEDED lookup.
+        "libdd_turnip_android10.so",
         "libvulkan_freedreno.so", "libvulkan_adreno.so"
     )
 
@@ -36,10 +48,10 @@ object GpuDriverManager {
         val n = name.lowercase()
         val i = PREFERRED.indexOf(n)
         if (i >= 0) return i
-        if (n == "libvulkan.so") return 2
-        if (n.startsWith("vulkan.") && n.endsWith(".so")) return 3
-        if (n.contains("vulkan") && n.endsWith(".so")) return 4
-        if (n.endsWith(".so")) return 5
+        if (n == "libvulkan.so") return 3
+        if (n.startsWith("vulkan.") && n.endsWith(".so")) return 4
+        if (n.contains("vulkan") && n.endsWith(".so")) return 5
+        if (n.endsWith(".so")) return 6
         return Int.MAX_VALUE
     }
 
@@ -99,7 +111,7 @@ object GpuDriverManager {
                 }
             }
         }
-        val lib = findDriverLib(tmp) ?: error("No Vulkan driver .so found in $displayName. Expected e.g. libvulkan_freedreno.so (Turnip) or vulkan.ad*.so. Found: " + tmp.listFiles()?.joinToString(",") { it.name })
+        val lib = findDriverLib(tmp) ?: error("No Vulkan driver .so found in $displayName. Expected e.g. libdd_turnip_android10.so (Android 10 compat wrapper), libvulkan_freedreno.so (Turnip) or vulkan.ad*.so. Found: " + tmp.listFiles()?.joinToString(",") { it.name })
         val active = activeDir(ctx); active.deleteRecursively(); active.mkdirs()
         val dest = File(active, lib.name)
         lib.copyTo(dest, overwrite = true)
