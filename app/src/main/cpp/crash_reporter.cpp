@@ -30,7 +30,7 @@ namespace lsfg_android {
 namespace {
 
 constexpr size_t kMaxFrames = 64;
-constexpr size_t kLogRingBytes = 128 * 1024;   // 128 KB
+constexpr size_t kLogRingBytes = 256 * 1024;   // 256 KB (v0.1.6: keep more lsfg-vk-loop lines in last_crash.txt)
 constexpr size_t kLogRingHalf = kLogRingBytes / 2;
 
 struct Ring {
@@ -245,7 +245,7 @@ void signal_handler(int sig, siginfo_t *info, void *ucontext) {
         sig_write(fd, "\n--- frame-pointer walk (faulting stack, newest first) ---\n");
         uintptr_t curFp = fp;
         uintptr_t curPc = pc;
-        for (int i = 0; i < 16 && curFp != 0; ++i) {
+        for (int i = 0; i < 32 && curFp != 0; ++i) {
             sig_write(fd, "  fp#"); sig_write_dec(fd, i);
             sig_write(fd, " pc "); sig_write_hex(fd, curPc);
             Dl_info info{};

@@ -1938,7 +1938,7 @@ void workerThread() {
         // PROFILE: input copy phase done.
         const auto tCopyDone = State::Clock::now();
 
-        const bool runFramegen = g.framegenCtxId >= 0
+        const bool runFramegen = g.vk.framegenCapable && g.framegenCtxId >= 0
                                  && !g.bypass.load(std::memory_order_relaxed)
                                  && !g.framegenAutoDisabled.load(std::memory_order_relaxed);
         if (runFramegen) {
@@ -1961,7 +1961,11 @@ void workerThread() {
                 // on the next initRenderLoop, when the device is recreated.
                 const bool isDeviceLost = std::strstr(what, "error -4") != nullptr ||
                                           std::strstr(what, "DEVICE_LOST")  != nullptr;
-                if (isDeviceLost && !g.framegenAutoDisabled.load(std::memory_order_relaxed)) {
+                const bool isBarrierOrFeatureError =
+                    std::strstr(what, "FEATURE_NOT_PRESENT") != nullptr ||
+                    std::strstr(what, "barrier") != nullptr ||
+                    std::strstr(what, "unavailable") != nullptr;
+                if ((isDeviceLost || isBarrierOrFeatureError) && !g.framegenAutoDisabled.load(std::memory_order_relaxed)) {
                     LOGE("presentContext: VK_ERROR_DEVICE_LOST — auto-disabling framegen for this session (passthrough until next context reinit)");
                     g.framegenAutoDisabled.store(true, std::memory_order_relaxed);
                 }
@@ -2391,6 +2395,14 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
         }
     }
 
+    // v0.1.6 crash fix: on stock 1.1 (no timeline/sync2) framegen's device
+    // has vkCmdPipelineBarrier2==NULL and presentContext SIGSEGV'd at
+    // +0x18aadc. Gate framegen off entirely on such devices -> mirror mode.
+    if (!g.vk.framegenCapable) {
+        LOGW("Framegen not capable on this driver (missing timeline/sync2) — capture-only mirror mode, presentContext will not be called");
+        g.framegenInitOk = false;
+        g.framegenCtxId = -1;
+    } else {
     g.framegenInitOk = initFramegen(cacheDir);
     if (g.framegenInitOk) {
         if (!createFramegenContext()) {
@@ -2400,6 +2412,7 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     } else {
         g.framegenCtxId = -1;
     }
+    } // framegenCapable gate
 
     g.initialized = true;
 

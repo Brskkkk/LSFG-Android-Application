@@ -298,17 +298,23 @@ int create_session(VulkanSession &out) {
     const bool api13 = props.apiVersion >= VK_API_VERSION_1_3;
 
     // Timeline semaphores: core in 1.2, extension on 1.1
+    const bool hasTimeline = api12 || has_extension(avail, "VK_KHR_timeline_semaphore");
     if (!api12) {
         if (has_extension(avail, "VK_KHR_timeline_semaphore")) {
             enabledExts.push_back("VK_KHR_timeline_semaphore");
         } else {
-            LOGW("VK_KHR_timeline_semaphore absent — framegen will be disabled");
+            LOGW("VK_KHR_timeline_semaphore absent — framegen will be disabled (mirror only, presentContext gated)");
         }
     }
 
     // synchronization2 (vkCmdPipelineBarrier2): core in 1.3, extension on 1.1/1.2.
     // If absent, framegen's compat_pipeline_barrier2 shim handles it transparently.
     const bool hasSync2Ext = has_extension(avail, "VK_KHR_synchronization2");
+    const bool hasSync2 = api13 || hasSync2Ext;
+    out.framegenCapable = hasTimeline && hasSync2;
+    LOGI("Framegen capable=%d (timeline=%d sync2=%d api=%u.%u.%u)", (int)out.framegenCapable,
+         (int)hasTimeline, (int)hasSync2,
+         VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion), VK_VERSION_PATCH(props.apiVersion));
     if (!api13) {
         if (hasSync2Ext) {
             enabledExts.push_back("VK_KHR_synchronization2");
@@ -355,12 +361,12 @@ int create_session(VulkanSession &out) {
     VkPhysicalDeviceSynchronization2FeaturesKHR sync2{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR,
         .pNext = &memModel,
-        .synchronization2 = VK_TRUE,
+        .synchronization2 = enableSync2 ? VK_TRUE : VK_FALSE,
     };
     VkPhysicalDeviceTimelineSemaphoreFeaturesKHR timelineSem{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR,
         .pNext = enableSync2 ? static_cast<void*>(&sync2) : static_cast<void*>(&memModel),
-        .timelineSemaphore = VK_TRUE,
+        .timelineSemaphore = hasTimeline ? VK_TRUE : VK_FALSE,
     };
     VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcr{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,

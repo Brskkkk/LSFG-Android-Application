@@ -91,6 +91,10 @@ struct VulkanSession {
     // of CPU-blitting through ANativeWindow_lock. Swapchain setup happens
     // lazily in setOutputSurface() once we have the ANativeWindow.
     bool hasSwapchain = false;
+    // v0.1.6: true only if this physical device provides timeline semaphore + sync2
+    // (core or extension). Framegen creates its own device on the same physical GPU,
+    // so if this is false presentContext must not be called - mirror/capture-only.
+    bool framegenCapable = false;
 
     bool initialized() const { return device != VK_NULL_HANDLE; }
 };
