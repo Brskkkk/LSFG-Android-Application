@@ -34,6 +34,9 @@ bool load_custom_vulkan_driver(const std::string &hookLibDir,
                                std::string &errorOut);
 
 bool is_custom_driver_active();
+// Human-readable verification (GPU name, driverName, API, timeline) — empty until
+// load_custom_vulkan_driver has verified Turnip/Mesa is really the active driver.
+std::string custom_driver_verification();
 std::string active_custom_driver_name();
 std::string custom_driver_last_error();
 

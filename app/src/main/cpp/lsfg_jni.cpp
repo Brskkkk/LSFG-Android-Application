@@ -305,7 +305,7 @@ Java_com_lsfg_android_session_NativeBridge_loadCustomDriver(
     std::string err;
     bool ok = lsfg_android::load_custom_vulkan_driver(
         jstring_to_std(env, hookLibDir), jstring_to_std(env, driverDir), jstring_to_std(env, driverName), err);
-    std::string out = ok ? ("OK: " + lsfg_android::active_custom_driver_name())
+    std::string out = ok ? ("OK: " + lsfg_android::active_custom_driver_name() + " | " + lsfg_android::custom_driver_verification())
                          : ("ERROR: " + err + " | Falling back to stock driver.");
     return env->NewStringUTF(out.c_str());
 }
@@ -313,7 +313,7 @@ Java_com_lsfg_android_session_NativeBridge_loadCustomDriver(
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_lsfg_android_session_NativeBridge_getDriverStatus(JNIEnv *env, jobject /*thiz*/) {
     if (lsfg_android::is_custom_driver_active()) {
-        return env->NewStringUTF(("CUSTOM: " + lsfg_android::active_custom_driver_name()).c_str());
+        return env->NewStringUTF(("CUSTOM_VERIFIED: " + lsfg_android::active_custom_driver_name() + " | " + lsfg_android::custom_driver_verification()).c_str());
     }
     std::string e = lsfg_android::custom_driver_last_error();
     if (!e.empty()) return env->NewStringUTF(("STOCK (custom failed: " + e + ")").c_str());

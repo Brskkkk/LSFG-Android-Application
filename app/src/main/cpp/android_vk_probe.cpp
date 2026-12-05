@@ -47,7 +47,9 @@ struct VulkanState {
 };
 
 bool create_instance_and_device(VulkanState &out) {
-    if (ensure_volk_initialized() != VK_SUCCESS) {
+    if (ensure_volk_initialized() != VK_SUCCESS || vkCreateInstance == nullptr ||
+        vkEnumeratePhysicalDevices == nullptr || vkGetPhysicalDeviceProperties == nullptr ||
+        vkCreateDevice == nullptr) {
         LOGE("volkInitialize failed — no Vulkan loader on this device?");
         return false;
     }

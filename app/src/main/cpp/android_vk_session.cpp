@@ -75,6 +75,12 @@ bool has_instance_extension(const std::vector<VkExtensionProperties> &avail, con
 // swapchain fast path, and the CPU blit still works.
 VkInstance make_instance(bool &hasSurfaceExts) {
     hasSurfaceExts = false;
+    // A null volk global here means the (custom) handler could not resolve it —
+    // calling it would SIGSEGV with fault_addr 0 instead of a clean error.
+    if (vkEnumerateInstanceExtensionProperties == nullptr || vkCreateInstance == nullptr) {
+        LOGE("make_instance: vkEnumerateInstanceExtensionProperties/vkCreateInstance is null (driver handler unresolved)");
+        return VK_NULL_HANDLE;
+    }
     const VkApplicationInfo appInfo{
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName = "lsfg-android",
@@ -112,6 +118,7 @@ VkInstance make_instance(bool &hasSurfaceExts) {
 }
 
 VkPhysicalDevice pick_physical_device(VkInstance inst) {
+    if (vkEnumeratePhysicalDevices == nullptr) return VK_NULL_HANDLE;
     uint32_t count = 0;
     vkEnumeratePhysicalDevices(inst, &count, nullptr);
     if (count == 0) return VK_NULL_HANDLE;
@@ -153,6 +160,11 @@ int create_session(VulkanSession &out) {
 
     if (ensure_volk_initialized() != VK_SUCCESS) {
         LOGE("volkInitialize failed");
+        return kSessionNoVulkan;
+    }
+    if (vkCreateInstance == nullptr || vkEnumeratePhysicalDevices == nullptr ||
+        vkGetPhysicalDeviceProperties == nullptr || vkCreateDevice == nullptr) {
+        LOGE("create_session: volk function pointers are null — driver handler failed to resolve core Vulkan functions");
         return kSessionNoVulkan;
     }
 

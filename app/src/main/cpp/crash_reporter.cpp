@@ -23,6 +23,7 @@
 // Best-effort unwinder. Available since NDK r23+. If _Unwind_Backtrace is not
 // resolvable at runtime we fall back to writing only the signal + context info.
 #include <unwind.h>
+#include <ucontext.h>
 
 namespace lsfg_android {
 
@@ -216,6 +217,54 @@ void signal_handler(int sig, siginfo_t *info, void *ucontext) {
     append_prop(fd, "sdk: ", "ro.build.version.sdk");
     append_prop(fd, "soc: ", "ro.soc.model");
 
+    // AArch64: _Unwind_Backtrace from INSIDE the handler only shows the
+    // handler's own frame (that is why the 0.1.3 screenshot's #0 at
+    // liblsfg+0x112d98 was signal_handler itself at crash_reporter.cpp:222,
+    // not the faulting instruction). The interrupted thread's context is in
+    // ucontext — log pc/lr/sp/fp and walk the frame-pointer chain, which is
+    // what actually pinpoints the NULL deref.
+#if defined(__aarch64__)
+    if (ucontext != nullptr) {
+        const auto *uc = reinterpret_cast<const ucontext_t *>(ucontext);
+        const uintptr_t pc = uc->uc_mcontext.pc;
+        const uintptr_t lr = uc->uc_mcontext.regs[30];
+        const uintptr_t sp = uc->uc_mcontext.sp;
+        const uintptr_t fp = uc->uc_mcontext.regs[29];
+        sig_write(fd, "fault_pc: "); sig_write_hex(fd, pc);
+        sig_write(fd, "\n fault_lr: "); sig_write_hex(fd, lr);
+        sig_write(fd, "\n fault_sp: "); sig_write_hex(fd, sp);
+        sig_write(fd, "\n fault_fp: "); sig_write_hex(fd, fp);
+        sig_write(fd, "\n");
+        Dl_info fpi{};
+        if (pc != 0 && dladdr(reinterpret_cast<void *>(pc), &fpi) != 0 && fpi.dli_fname != nullptr) {
+            sig_write(fd, "fault in: "); sig_write(fd, fpi.dli_fname);
+            const uintptr_t base = reinterpret_cast<uintptr_t>(fpi.dli_fbase);
+            if (base != 0 && pc >= base) { sig_write(fd, "+"); sig_write_hex(fd, pc - base); }
+            sig_write(fd, "\n");
+        }
+        sig_write(fd, "\n--- frame-pointer walk (faulting stack, newest first) ---\n");
+        uintptr_t curFp = fp;
+        uintptr_t curPc = pc;
+        for (int i = 0; i < 16 && curFp != 0; ++i) {
+            sig_write(fd, "  fp#"); sig_write_dec(fd, i);
+            sig_write(fd, " pc "); sig_write_hex(fd, curPc);
+            Dl_info info{};
+            if (curPc != 0 && dladdr(reinterpret_cast<void *>(curPc), &info) != 0 && info.dli_fname != nullptr) {
+                sig_write(fd, "  "); sig_write(fd, info.dli_fname);
+                const uintptr_t base = reinterpret_cast<uintptr_t>(info.dli_fbase);
+                if (base != 0 && curPc >= base) { sig_write(fd, "+"); sig_write_hex(fd, curPc - base); }
+                if (info.dli_sname != nullptr) { sig_write(fd, " "); sig_write(fd, info.dli_sname); }
+            }
+            sig_write(fd, "\n");
+            // AArch64 frame: [fp+0] = previous fp, [fp+8] = return address.
+            const uintptr_t *frame = reinterpret_cast<const uintptr_t *>(curFp);
+            const uintptr_t prevFp = frame[0];
+            curPc = frame[1];
+            if (prevFp == curFp) break;
+            curFp = prevFp;
+        }
+    }
+#endif
     sig_write(fd, "\n--- native backtrace ---\n");
     UnwindCtx uc{fd, 0};
     _Unwind_Backtrace(unwind_cb, &uc);
